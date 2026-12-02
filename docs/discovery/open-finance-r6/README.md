@@ -1,0 +1,14 @@
+## Discovery R6 — staging selado, permissões e revogação concorrente (2026-12-02)
+
+Fonte executada a partir do [commit 5eb99e5](https://github.com/vinicius-ssantos/personal-finance-platform/blob/5eb99e50a713415c6711c034e70ce9169c32cc77/docs/discovery/open-finance-r6/sealed-staging-poc.sql), branch discovery/open-finance-r4. PostgreSQL 17.10 no Docker Desktop Windows, container descartável sem rede ou portas, bases finance/fiscal separadas, fixtures sintéticas. Processo 14220: R6_COMPLETE, CLEANUP_DONE, exit 0 (29.36s).
+
+### Resultado observado
+- Grupo sequencial PASS: batch não selado e vazio rejeitados; append após seal rejeitado; publicação/replay; UPDATE direto de staging, DELETE de snapshot e revogação pelo papel de ingestão negados; leitura autorizada; publicação pelo leitor negada; revogação impede novos batches e publicação pendente; snapshot anterior preservado com health REVOKED.
+- Concorrência real: A (r6_consent) revoga race, mantém transação aberta por 8s; B (r6_ingest) tenta publicar race-b. Lock observado em pg_stat_activity. A REVOKED, B REVOKED, ambos exit 0; generation=0, health=REVOKED, nenhum snapshot para race.
+- Três disputas concorrentes e dois grupos sequenciais passaram no conjunto R6 (5 grupos, não cinco requisitos isolados).
+
+### Reprodução
+Executar sealed-staging-poc.sql com psql -X -v ON_ERROR_STOP=1 em cluster descartável vazio. A: SET ROLE r6_consent; BEGIN; SELECT probe.revoke('race'); SELECT pg_sleep(8); COMMIT; B durante sleep: SET ROLE r6_ingest; SELECT probe.publish('race-b');. Confirmar Lock, ausência de snapshot e generation=0.
+
+### Limites e decisões
+Papéis NOLOGIN, funções SECURITY DEFINER com search_path fixado e PUBLIC sem execução; owner ainda postgres no protótipo, não política de produção. Papel de ingestão ainda pode selar lote parcial: seal comprova não-vazio e imutabilidade através das portas testadas, NÃO completude do provedor. Modelo de uma moeda implícita, sem reconexão/renovação, sem verificação de consentimento remoto em tempo real, retenção ou purge após revogação; não presumir direito de conservar histórico indefinidamente. Leitor possui acesso a histórico mesmo após revogação; política de uso/retention exige decisão. Teste concorrente prova somente ordenação revogação antes de publicação; publicação antes de revogação e expiração temporal precisam de outros testes. Sem RLS/isolamento entre usuários, owner dedicado, autenticação real, Spring/Flyway/Testcontainers ou contrato completo. Não promover SQL a migration. Próximo gate: JVM e integração real de contrato, escopo e privacidade. Nenhuma mudança na main, nenhum acesso bancário. GO discovery; DEFER integração de produção. Investigação irmã nfse-automation#19.
