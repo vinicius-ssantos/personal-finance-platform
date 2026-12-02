@@ -1,0 +1,11 @@
+## Discovery R5 — staging e publicação PostgreSQL (2026-12-02)
+
+Fonte executada exatamente a partir de [a9b4963](https://github.com/vinicius-ssantos/personal-finance-platform/blob/a9b49639ae35f71f615f8423c1199a545f2a61d0/docs/discovery/open-finance-r5/staging-poc.sql), branch discovery/open-finance-r4. PostgreSQL 17.10 real em container descartável sem rede, sem portas publicadas, sem dados reais. Processo remoto 7152 exit 0, R5_COMPLETE, CLEANUP_DONE; duas bases isoladas, finance e fiscal. Regressões locais: SHA256SUMS R4 4/4 arquivos verificados; Python R4 10/10 e R2 19/19.
+
+### Evidência observada
+PASS finance sequential assertions: primeira publicação/replay; BRL/USD separados; geração obsoleta; incompletude, autorização falsa e vazio; estado anterior preservado com health STALE; constraints de NaN, NULL, duplicidade; rollback após publish; zero explícito e preservação da geração anterior.
+Concorrência em sessões distintas: A executou publish('race-a') em transação e aguardou 8s; B executou publish('race-b'); pg_stat_activity constatou Lock; A COMMITTED, B STALE_GENERATION, ambos exit 0; consulta confirmou snapshot geração 3 com valor 300. Container removido.
+Reprodução: executar staging-poc.sql em banco descartável vazio com psql -X -v ON_ERROR_STOP=1; depois A: BEGIN; SELECT publish('race-a'); SELECT pg_sleep(8); COMMIT; B: SELECT publish('race-b'); durante sleep. Verificar SELECT count(*) FROM snapshot WHERE generation=3 AND amount=300; esperado 1. Não executar em base de produção.
+
+### Limites / próximo gate
+SQL isolado, sem Kotlin/Spring/Flyway/Testcontainers; flags complete/authorized são fixtures, não provas do provedor. Estado STALE e histórico demonstrados, mas staging mutável, inexistência de proteção contra alteração direta por SQL, ausência de RLS/permissões, ciclo de vida/retention e auditoria de erro completos, revogação concorrente e identificação de origem ainda pendentes. Não usar como migration. Próximos testes: fronteira de escrita protegida, transição de batch, coleta e persistência integrada, revogação/consentimento, Testcontainers, contratos de contas/investimentos. Sandbox e cobertura empírica Inter permanecem pendentes. GO discovery; DEFER produção. Main não alterada. Investigação irmã #19.
